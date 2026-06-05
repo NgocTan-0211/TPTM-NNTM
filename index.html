@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hệ thống giám sát tiếng ồn SCADA</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body{
+  margin:0;
+  background:#060a18;
+  color:white;
+  font-family:Arial;
+}
+
+.header{
+  background:#111a33;
+  padding:12px;
+  text-align:center;
+  color:#00ff88;
+  font-weight:bold;
+  font-size:16px;
+}
+
+.grid{
+  display:grid;
+  grid-template-columns:2fr 1fr;
+  gap:10px;
+  padding:10px;
+}
+
+.card{
+  background:#141c33;
+  border-radius:10px;
+  padding:10px;
+}
+
+.title{
+  color:#00ff88;
+  margin-bottom:8px;
+  font-size:14px;
+}
+
+/* FFT */
+.bar{
+  display:flex;
+  align-items:flex-end;
+  height:140px;
+  gap:3px;
+}
+
+.bar div{
+  flex:1;
+  background:#00ff88;
+  transition:0.15s;
+}
+
+/* trạng thái */
+.status{
+  text-align:center;
+  padding:10px;
+  border-radius:8px;
+  font-weight:bold;
+  font-size:16px;
+}
+
+.xanh{background:#1f6f3f;}
+.vang{background:#8a6d1a;}
+.do{background:#7a1f1f;}
+</style>
+</head>
+
+<body>
+
+<div class="header">
+🏭 HỆ THỐNG GIÁM SÁT TIẾNG ỒN (SCADA + FFT + HISTORY)
+</div>
+
+<div class="grid">
+
+  <!-- OSCILLOSCOPE -->
+  <div class="card">
+    <div class="title">📈 Dao động tín hiệu (Oscilloscope mượt)</div>
+    <canvas id="osc"></canvas>
+  </div>
+
+  <!-- FFT -->
+  <div class="card">
+    <div class="title">📊 Phổ tần số (FFT giả lập)</div>
+    <div class="bar" id="fft"></div>
+  </div>
+
+  <!-- HISTORY -->
+  <div class="card">
+    <div class="title">📜 Lịch sử tín hiệu</div>
+    <canvas id="hist"></canvas>
+  </div>
+
+  <!-- TRẠNG THÁI -->
+  <div class="card">
+    <div class="title">🧠 Trạng thái hệ thống</div>
+    <div id="state" class="status xanh">ĐANG CHỜ DỮ LIỆU</div>
+  </div>
+
+</div>
+
+<script>
+
+// ⚠️ đổi IP ESP32 của bạn ở đây
+let ws = new WebSocket("ws://192.168.137.210:81");
+
+// ===== DỮ LIỆU =====
+let oscData = Array(80).fill(0);
+let histData = Array(80).fill(0);
+
+// ===== LÀM MƯỢT TÍN HIỆU =====
+function smooth(oldV, newV){
+  return oldV * 0.85 + newV * 0.15;
+}
+
+// ===== OSCILLOSCOPE =====
+let osc = new Chart(document.getElementById("osc"),{
+  type:'line',
+  data:{
+    labels: oscData.map((_,i)=>i),
+    datasets:[{
+      data: oscData,
+      borderColor:"#00ff88",
+      pointRadius:0,
+      tension:0.35   // 🔥 làm mượt giống máy thật
+    }]
+  },
+  options:{
+    animation:false,
+    scales:{
+      x:{display:false},
+      y:{grid:{color:"#222"}}
+    }
+  }
+});
+
+// ===== HISTORY =====
+let hist = new Chart(document.getElementById("hist"),{
+  type:'line',
+  data:{
+    datasets:[{
+      data: histData,
+      borderColor:"#00aaff",
+      pointRadius:0,
+      tension:0.25
+    }]
+  },
+  options:{
+    animation:false
+  }
+});
+
+// ===== FFT UI =====
+let fftDiv = document.getElementById("fft");
+
+function veFFT(arr){
+  fftDiv.innerHTML = "";
+  arr.forEach(v=>{
+    let d = document.createElement("div");
+    d.style.height = Math.min(130, v/4) + "px";
+    fftDiv.appendChild(d);
+  });
+}
+
+// ===== TRẠNG THÁI =====
+function capNhatTrangThai(e){
+  let el = document.getElementById("state");
+  el.innerText = e;
+
+  el.className = "status";
+
+  if(e < 50) el.classList.add("xanh");
+  else if(e < 150) el.classList.add("vang");
+  else el.classList.add("do");
+}
+
+// ===== WEBSOCKET =====
+ws.onmessage = (e)=>{
+
+  let d = JSON.parse(e.data);
+
+  console.log("Dữ liệu nhận:", d); // 🔥 debug serial web
+
+  // ===== OSCILLOSCOPE =====
+  oscData.shift();
+  let last = oscData[oscData.length-1] || 0;
+  oscData.push(smooth(last, d.signal));
+
+  osc.data.datasets[0].data = oscData;
+  osc.update('none');
+
+  // ===== HISTORY =====
+  histData.shift();
+  histData.push(d.energy);
+
+  hist.data.datasets[0].data = histData;
+  hist.update('none');
+
+  // ===== FFT =====
+  veFFT(d.fft);
+
+  // ===== TRẠNG THÁI =====
+  capNhatTrangThai(d.energy);
+};
+
+</script>
+
+</body>
+</html>
